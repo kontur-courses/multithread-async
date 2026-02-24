@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Text;
 using System.Threading;
@@ -19,16 +20,17 @@ namespace ClusterClient.Clients
 
         public override async Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
         {
+            var orderedReplicas = GetOrderedReplicas().ToArray();
             var totalTimeout = timeout;
             var remainingTime = totalTimeout;
             var stopwatch = Stopwatch.StartNew();
 
-            for (var i = 0; i < ReplicaAddresses.Length; i++)
+            for (var i = 0; i < orderedReplicas.Length; i++)
             {
-                var replicasLeft = ReplicaAddresses.Length - i;
+                var replicasLeft = orderedReplicas.Length - i;
                 var perReplicaTimeout = remainingTime / replicasLeft;
 
-                var result = await TryRequestReplicaAsync(ReplicaAddresses[i], query, perReplicaTimeout).ConfigureAwait(false);
+                var result = await TryRequestReplicaAsync(orderedReplicas[i], query, perReplicaTimeout).ConfigureAwait(false);
                 if (result != null)
                     return result;
 
@@ -44,32 +46,32 @@ namespace ClusterClient.Clients
         {
             var uri = $"{replicaAddress}?query={Uri.EscapeDataString(query)}";
             var request = CreateRequest(uri);
-
             using var timeoutCts = new CancellationTokenSource();
             var delayTask = Task.Delay(timeout, timeoutCts.Token);
-            var responseTask = request.GetResponseAsync();
-
-            var completedTask = await Task.WhenAny(responseTask, delayTask).ConfigureAwait(false);
-
-            if (completedTask == delayTask)
-            {
-                timeoutCts.Cancel();
-                request.Abort();
-                try
-                {
-                    await responseTask;
-                }
-                catch (Exception ex)
-                {
-                    Log.InfoFormat("Replica {0} timed out: {1}", replicaAddress, ex.Message);
-                }
-                return null;
-            }
-
-            timeoutCts.Cancel();
+            var stopwatch = Stopwatch.StartNew();
 
             try
-            {
+            { 
+                var responseTask = request.GetResponseAsync();
+                var completedTask = await Task.WhenAny(responseTask, delayTask).ConfigureAwait(false);
+
+                if (completedTask == delayTask)
+                {
+                    timeoutCts.Cancel();
+                    request.Abort();
+                    try
+                    {
+                        await responseTask;
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.InfoFormat("Replica {0} timed out: {1}", replicaAddress, ex.Message);
+                    }
+
+                    return null;
+                }
+
+                timeoutCts.Cancel();
                 using var response = await responseTask.ConfigureAwait(false);
                 var httpResponse = (HttpWebResponse)response;
 
@@ -82,6 +84,10 @@ namespace ClusterClient.Clients
                 using var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8);
                 var result = await reader.ReadToEndAsync().ConfigureAwait(false);
                 Log.InfoFormat("Replica {0} succeeded", replicaAddress);
+
+                stopwatch.Stop();
+                UpdateStatistics(replicaAddress, stopwatch.Elapsed); 
+
                 return result;
             }
             catch (Exception ex)

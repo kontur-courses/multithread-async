@@ -20,16 +20,17 @@ namespace ClusterClient.Clients
 
         public override async Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
         {
+            var orderedReplicas = GetOrderedReplicas().ToArray();
             var totalTimeout = timeout;
             var stopwatch = Stopwatch.StartNew();
             var taskToAddress = new Dictionary<Task<string>, string>();
             var i = 0;
 
-            while (i < ReplicaAddresses.Length)
+            while (i < orderedReplicas.Length)
             {
-                if (!taskToAddress.Values.Contains(ReplicaAddresses[i]))
+                if (!taskToAddress.Values.Contains(orderedReplicas[i]))
                 {
-                    var addr = ReplicaAddresses[i];
+                    var addr = orderedReplicas[i];
                     var task = RequestReplicaAsync(addr, query);
                     taskToAddress[task] = addr;
                 }
@@ -38,7 +39,7 @@ namespace ClusterClient.Clients
                 if (remainingTime <= TimeSpan.Zero)
                     throw new TimeoutException("Request timed out");
 
-                var replicasLeft = ReplicaAddresses.Length - i;
+                var replicasLeft = orderedReplicas.Length - i;
                 var stepTimeout = remainingTime / replicasLeft;
 
                 var completedTask = await WaitForAnyTaskOrTimeoutAsync(taskToAddress.Keys, stepTimeout)
@@ -86,13 +87,20 @@ namespace ClusterClient.Clients
         {
             var uri = $"{replicaAddress}?query={Uri.EscapeDataString(query)}";
             var request = CreateRequest(uri);
+            var stopwatch = Stopwatch.StartNew();
+
             using var response = await request.GetResponseAsync().ConfigureAwait(false);
             var httpResponse = (HttpWebResponse)response;
             if (httpResponse.StatusCode != HttpStatusCode.OK)
                 throw new Exception($"Replica returned status {httpResponse.StatusCode}");
 
             using var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8);
-            return await reader.ReadToEndAsync().ConfigureAwait(false);
+            var result = await reader.ReadToEndAsync().ConfigureAwait(false);
+
+            stopwatch.Stop();
+            UpdateStatistics(replicaAddress, stopwatch.Elapsed);
+
+            return result;
         }
         
         private async Task<Task<string>> WaitForAnyTaskOrTimeoutAsync(IEnumerable<Task<string>> tasks, TimeSpan timeout)
