@@ -40,5 +40,15 @@ namespace ClusterClient.Clients
                 return result;
             }
         }
+        
+        protected Task<string> CallRequest(string address, string query)
+        {
+            var uri = new UriBuilder(address)
+            {
+                Query = $"query={query}"
+            }.Uri.AbsoluteUri;
+            
+            return ProcessRequestAsync(CreateRequest(uri));
+        }
     }
 }

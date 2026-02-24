@@ -37,16 +37,6 @@ namespace ClusterClient.Clients
             throw new TimeoutException();
         }
         
-        private Task<string> CallRequest(string address, string query)
-        {
-            var uri = new UriBuilder(address)
-            {
-                Query = $"query={query}"
-            }.Uri.AbsoluteUri;
-            
-            return ProcessRequestAsync(CreateRequest(uri));
-        }
-
         protected override ILog Log => LogManager.GetLogger(typeof(RoundRobinClusterClient));
     }
 }
