@@ -14,20 +14,24 @@ namespace ClusterClient.Clients
         
         public override async Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
         {
-            var replicaTimeout = timeout / ReplicaAddresses.Length;
             var deadline = DateTime.UtcNow + timeout;
             var runningTasks = new List<Task<string>>();
+            var addressesLeft = ReplicaAddresses.Length;
 
             foreach (var replica in ReplicaAddresses)
             {
+                var remaining = deadline - DateTime.UtcNow;
+                var replicaTimeout = remaining / addressesLeft;
+                
                 var webRequest = CreateRequest(replica + "?query=" + query);
                 Log.InfoFormat($"Processing {webRequest.RequestUri}");
                 var task = ProcessRequestAsync(webRequest);
                 runningTasks.Add(task);
 
-                var finished = await WaitOneAsync(runningTasks, replicaTimeout);;
+                var finished = await WaitOneAsync(runningTasks, replicaTimeout);
                 if(finished != null)
                     return finished;
+                addressesLeft--;
             }
             
             while (runningTasks.Count > 0)
