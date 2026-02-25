@@ -1,6 +1,8 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Text;
 using System.Threading.Tasks;
@@ -10,12 +12,48 @@ namespace ClusterClient.Clients
 {
     public abstract class ClusterClientBase
     {
-        protected string[] ReplicaAddresses { get; set; }
+        protected string[] ReplicaAddresses { get; }
+        private readonly object statsLock = new ();
+        private readonly Dictionary<string, (double AvgMs, int Count)> stats = new();
+        private readonly Dictionary<string, int> originalIndex;
+
 
         protected ClusterClientBase(string[] replicaAddresses)
         {
             ReplicaAddresses = replicaAddresses;
+            originalIndex = replicaAddresses
+                .Select((a, i) => (Addr: a, Index: i))
+                .ToDictionary(x => x.Addr, x => x.Index);
         }
+        
+        protected string[] GetReplicasOrderedBySpeed()
+        {
+            lock (statsLock)
+            {
+                return ReplicaAddresses
+                    .OrderBy(a => stats.TryGetValue(a, out var s) ? s.AvgMs : double.MaxValue)
+                    .ThenBy(a => originalIndex[a])
+                    .ToArray();
+            }
+        }
+        
+        protected void RecordReplicaTime(string address, long elapsedMs)
+        {
+            lock (statsLock)
+            {
+                if (!stats.TryGetValue(address, out var s))
+                {
+                    stats[address] = (elapsedMs, 1);
+                    return;
+                }
+                var newAvg = (s.AvgMs * s.Count + elapsedMs) / (s.Count + 1);
+                stats[address] = (newAvg, s.Count + 1);
+            }
+        }
+
+        protected void RecordReplicaPenalty(string address, long penaltyMs) 
+            => RecordReplicaTime(address, penaltyMs);
+        
 
         public abstract Task<string> ProcessRequestAsync(string query, TimeSpan timeout);
         protected abstract ILog Log { get; }
