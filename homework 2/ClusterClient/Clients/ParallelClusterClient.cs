@@ -18,7 +18,7 @@ namespace ClusterClient.Clients
             var tasks = ReplicaAddresses
                 .Select(address =>
                 {
-                    var request = CreateRequest(address + "?query=" + query);
+                    var request = CreateRequest($"{address}?query={query}");
                     return ProcessRequestAsync(request);
                 })
                 .ToList();

@@ -13,9 +13,20 @@ namespace ClusterClient.Clients
         {
         }
 
-        public override Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
+        public override async Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
         {
-            throw new NotImplementedException();
+            foreach (var address in ReplicaAddresses)
+            {
+                var request = CreateRequest($"{address}?query={query}");
+                var requestTask = ProcessRequestAsync(request);
+                
+                await Task.WhenAny(requestTask, Task.Delay(timeout / ReplicaAddresses.Length));
+
+                if (requestTask.IsCompletedSuccessfully)
+                    return requestTask.Result;
+            }
+
+            throw new TimeoutException();
         }
 
         protected override ILog Log => LogManager.GetLogger(typeof(RoundRobinClusterClient));
