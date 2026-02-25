@@ -1,7 +1,5 @@
-﻿ using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
+﻿using System;
+using System.Diagnostics;
 using System.Threading.Tasks;
 using log4net;
 
@@ -15,20 +13,30 @@ namespace ClusterClient.Clients
 
         public override async Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
         {
+            var orderedReplicas = ReplicaStatistics.OrderBySpeed(ReplicaAddresses);
+            
             var deadline = DateTime.UtcNow + timeout;
-            var addressesLeft = ReplicaAddresses.Length;
+            var addressesLeft = orderedReplicas.Length;
 
-            foreach (var replica in ReplicaAddresses)
+            foreach (var replica in orderedReplicas)
             {
                 var remaining = deadline - DateTime.UtcNow;
                 var replicaTimeout = remaining / addressesLeft;
                 
                 var webRequest = CreateRequest(replica + "?query=" + query);
                 Log.InfoFormat($"Processing {webRequest.RequestUri}");
+                
+                var timer = Stopwatch.StartNew();
                 var resultTask = ProcessRequestAsync(webRequest);
 
                 await Task.WhenAny(resultTask, Task.Delay(replicaTimeout));
-                if (resultTask.IsCompletedSuccessfully) return await resultTask;
+                timer.Stop();
+                
+                if (resultTask.IsCompletedSuccessfully)
+                {
+                    ReplicaStatistics.RecordResponseTime(replica, timer.ElapsedMilliseconds);
+                    return await resultTask;
+                }
                 addressesLeft--;
             }
             throw new TimeoutException();
