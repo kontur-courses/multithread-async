@@ -18,8 +18,6 @@ namespace ClusterClient.Clients
             var uri = ReplicaAddresses[random.Next(ReplicaAddresses.Length)];
 
             var webRequest = CreateRequest(uri + "?query=" + query);
-            
-            Log.InfoFormat($"Processing {webRequest.RequestUri}");
 
             var resultTask = ProcessRequestAsync(webRequest);
 

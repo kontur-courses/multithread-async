@@ -12,20 +12,22 @@ namespace ClusterClient.Clients
         public override async Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
         {
             var stopwatch = Stopwatch.StartNew();
-
-            var runningTasks = new List<Task<string>>();
+            var runningTasks = new List<(string Addr, Task<string> Task, Stopwatch Timer)>();
             Exception lastError = null;
+            var replicas = GetReplicasOrderedBySpeed();
 
-            for (var i = 0; i < ReplicaAddresses.Length; i++)
+            for (var i = 0; i < replicas.Length; i++)
             {
                 var remaining = timeout - stopwatch.Elapsed;
-                var remainingReplicas = ReplicaAddresses.Length - i;
+                var remainingReplicas = replicas.Length - i;
                 var slice = TimeSpan
                     .FromMilliseconds(Math.Max(1, remaining.TotalMilliseconds / remainingReplicas));
-                var request = CreateRequest(ReplicaAddresses[i] + "?query=" + query);
+                var addr = replicas[i];
+                var request = CreateRequest(addr + "?query=" + query);
 
-                var requestTask = ProcessRequestAsync(request);
-                runningTasks.Add(requestTask);
+                var tmr = Stopwatch.StartNew();
+                var task = ProcessRequestAsync(request);
+                runningTasks.Add((addr, task, tmr));
                 var sliceEnd = stopwatch.Elapsed + slice;
 
                 while (true)
@@ -33,18 +35,25 @@ namespace ClusterClient.Clients
                     for (var k = runningTasks.Count - 1; k >= 0; k--)
                     {
                         var runningTask = runningTasks[k];
-                        if (!runningTask.IsCompleted) continue;
-                        if (runningTask.Status == TaskStatus.RanToCompletion)
-                            return runningTask.Result;
+                        if (!runningTask.Task.IsCompleted) continue;
 
-                        try { await runningTask; }
-                        catch (Exception ex) { lastError = ex; }
                         runningTasks.RemoveAt(k);
+                        runningTask.Timer.Stop();
+                        try
+                        {
+                            var result = await runningTask.Task;
+                            RecordReplicaTime(runningTask.Addr, runningTask.Timer.ElapsedMilliseconds);
+                            return result;
+                        }
+                        catch (Exception ex)
+                        {
+                            lastError = ex;
+                            RecordReplicaPenalty(runningTask.Addr, Math.Max(1, runningTask.Timer.ElapsedMilliseconds * 2));
+                        }
                     }
-
+                    
                     var now = stopwatch.Elapsed;
                     var leftTotal = timeout - now;
-
                     var leftSlice = sliceEnd - now;
                     if (leftSlice <= TimeSpan.Zero)
                         break; 
@@ -53,7 +62,7 @@ namespace ClusterClient.Clients
                         break;
 
                     var delay = Task.Delay(leftSlice < leftTotal ? leftSlice : leftTotal);
-                    var any = await Task.WhenAny(runningTasks.Append(delay));
+                    var any = await Task.WhenAny(runningTasks.Select(x => x.Task).Append(delay));
                     if (any == delay)
                         break;
                 }

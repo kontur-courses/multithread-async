@@ -11,25 +11,37 @@ namespace ClusterClient.Clients
         {
             var stopwatch = Stopwatch.StartNew();
             Exception lastError = null;
+            var replicas = GetReplicasOrderedBySpeed();
 
-            for (var i = 0; i < ReplicaAddresses.Length; i++)
+            for (var i = 0; i < replicas.Length; i++)
             {
                 var remaining = timeout - stopwatch.Elapsed;
-                var remainingReplicas = ReplicaAddresses.Length - i;
+                var remainingReplicas = replicas.Length - i;
                 var slice = TimeSpan
                     .FromMilliseconds(Math.Max(1, remaining.TotalMilliseconds / remainingReplicas));
-
-                var request = CreateRequest(ReplicaAddresses[i] + "?query=" + query);
+                var addr = replicas[i];
+                var request = CreateRequest(addr+ "?query=" + query);
+                var attemptSw = Stopwatch.StartNew();
                 var task = ProcessRequestAsync(request);
                 var completed = await Task.WhenAny(task, Task.Delay(slice));
+                attemptSw.Stop();
                 if (completed != task)
-                    continue; 
-
-                if (task.Status == TaskStatus.RanToCompletion)
-                    return task.Result;
+                {
+                    RecordReplicaPenalty(addr, (long)slice.TotalMilliseconds);
+                    continue;
+                }
                 
-                try { await task; }
-                catch (Exception ex) { lastError = ex; }
+                try
+                {
+                    var result = await task;
+                    RecordReplicaTime(addr, attemptSw.ElapsedMilliseconds);
+                    return result;
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                    RecordReplicaPenalty(addr, Math.Max(1, attemptSw.ElapsedMilliseconds * 2));
+                }
             }
             throw lastError ?? new TimeoutException();
         }
