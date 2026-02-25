@@ -40,5 +40,16 @@ namespace ClusterClient.Clients
                 return result;
             }
         }
+        
+        protected Task<string> CreateAndRunRequestTask(string replicaAddress, string query)
+        {
+            var uri = new UriBuilder(replicaAddress)
+            {
+                Query = $"query={query}"
+            };
+            var request = CreateRequest(uri.ToString());
+            Log.InfoFormat($"Processing {request.RequestUri}");
+            return ProcessRequestAsync(request);
+        }
     }
 }
