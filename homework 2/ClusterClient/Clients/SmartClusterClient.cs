@@ -13,9 +13,29 @@ namespace ClusterClient.Clients
         {
         }
 
-        public override Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
+        public override async Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
         {
-            throw new NotImplementedException();
+            var replicas = OrderReplicas().ToArray();
+            var tasks = new List<Task<string>>();
+            var timeoutTask = Task.Delay(timeout);
+
+            foreach (var replica in replicas)
+            {
+                var task = ProcessWithStatsAsync(replica, query);
+                tasks.Add(task);
+
+                await Task.WhenAny(task, Task.Delay(timeout / replicas.Length), timeoutTask);
+
+                if (task.IsCompletedSuccessfully)
+                    return task.Result;
+            }
+            
+            var final = await Task.WhenAny(tasks.Append(timeoutTask));
+
+            if (final == timeoutTask)
+                throw new TimeoutException();
+
+            return await (Task<string>)final;
         }
 
         protected override ILog Log => LogManager.GetLogger(typeof(SmartClusterClient));
