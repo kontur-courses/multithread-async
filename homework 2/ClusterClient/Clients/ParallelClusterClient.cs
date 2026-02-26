@@ -13,9 +13,35 @@ namespace ClusterClient.Clients
         {
         }
 
-        public override Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
+        public override async Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
         {
-            throw new NotImplementedException();
+            var tasks = ReplicaAddresses
+                .Select(addr => CreateRequest($"{addr}?query={query}"))
+                .Select(ProcessRequestAsync)
+                .ToList();
+            
+            var timeoutTask = Task.Delay(timeout);
+            
+            var tasksToWait = new List<Task>(tasks);
+            tasksToWait.Add(timeoutTask);
+            
+            while (tasksToWait.Count > 1)
+            {
+                var winner = await Task.WhenAny(tasksToWait);
+                if (winner == timeoutTask) break;
+                
+                var completedTask = (Task<string>)winner;
+                tasksToWait.Remove(completedTask);
+                try
+                {
+                    return await completedTask;
+                }
+                catch 
+                {
+                    Log.Warn("Failed to process replica.");
+                }
+            }
+            throw new TimeoutException("Not a single replica was successfully answered within the allotted time.");
         }
 
         protected override ILog Log => LogManager.GetLogger(typeof(ParallelClusterClient));
