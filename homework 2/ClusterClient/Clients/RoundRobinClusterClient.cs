@@ -8,24 +8,39 @@ using log4net;
 
 namespace ClusterClient.Clients
 {
-    public class RoundRobinClusterClient(string[] replicaAddresses) : ClusterClientBase(replicaAddresses)
+    public class RoundRobinClusterClient: ClusterClientBase
     {
+        private readonly Dictionary<string, ReplicaStatisticsEntry> replicaStats;
+        
+        public RoundRobinClusterClient(string[] replicaAddresses) : base(replicaAddresses)
+        {
+            replicaStats = replicaAddresses.ToDictionary(
+                addr => addr,
+                addr => new ReplicaStatisticsEntry(addr)
+            );
+        }
+        
         public override async Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
         {
             var start = Stopwatch.StartNew();
-
-            for (var i = 0; i < ReplicaAddresses.Length; i++)
+            
+            var orderedReplicas = replicaStats.Values
+                .OrderBy(x => x.AverageTime)
+                .Select(x => x.Address)
+                .ToArray();
+            
+            for (var i = 0; i < orderedReplicas.Length; i++)
             {
                 var remainingTime = timeout - start.Elapsed;
 
                 if (remainingTime <= TimeSpan.Zero)
                     throw new TimeoutException();
 
-                var remainingReplicas = ReplicaAddresses.Length - i;
+                var remainingReplicas = orderedReplicas.Length - i;
                 var replicaTimeout = TimeSpan.FromMilliseconds(
                     remainingTime.TotalMilliseconds / remainingReplicas);
 
-                var uri = ReplicaAddresses[i] + "?query=" + query;
+                var uri = orderedReplicas[i] + "?query=" + query;
                 var webRequest = CreateRequest(uri);
 
                 Log.InfoFormat($"Processing {webRequest.RequestUri}, timeout {replicaTimeout}");

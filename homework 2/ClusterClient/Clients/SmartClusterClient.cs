@@ -1,46 +1,103 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using log4net;
 
 namespace ClusterClient.Clients
 {
-    public class SmartClusterClient(string[] replicaAddresses) : ClusterClientBase(replicaAddresses)
+    public class SmartClusterClient : ClusterClientBase
     {
+        private readonly Dictionary<string, ReplicaStatisticsEntry> replicaStats;
+
+        public SmartClusterClient(string[] replicaAddresses) : base(replicaAddresses)
+        {
+            replicaStats = replicaAddresses.ToDictionary(
+                addr => addr,
+                addr => new ReplicaStatisticsEntry(addr)
+            );
+        }
+
+        protected override ILog Log => LogManager.GetLogger(typeof(SmartClusterClient));
+
         public override async Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
         {
-            var tasks = new List<Task<string>>();
-            var taskTimeout = Task.Delay(timeout);
+            var deadline = DateTime.UtcNow + timeout;
+            var runningTasks = new List<(Task<string> task, string address, Stopwatch timer)>();
+            
+            var orderedReplicas = replicaStats.Values
+                .OrderBy(x => x.AverageTime)
+                .Select(x => x.Address)
+                .ToArray();
 
-            foreach (var address in ReplicaAddresses)
+            var addressesLeft = orderedReplicas.Length;
+
+            foreach (var replica in orderedReplicas)
             {
-                var request = CreateRequest($"{address}?query={query}");
+                var remaining = deadline - DateTime.UtcNow;
+                if (remaining <= TimeSpan.Zero)
+                    throw new TimeoutException();
+
+                var replicaTimeout = remaining / addressesLeft;
+
+                var request = CreateRequest($"{replica}?query={query}");
+                Log.InfoFormat($"Processing {request.RequestUri}");
+
+                var timer = Stopwatch.StartNew();
                 var task = ProcessRequestAsync(request);
-                tasks.Add(task);
-                var completed = await Task.WhenAny(task, Task.Delay(timeout / ReplicaAddresses.Length), taskTimeout);
+                runningTasks.Add((task, replica, timer));
+                
+                var finished = await WaitOneAsync(runningTasks, replicaTimeout);
+                if (finished != null)
+                {
+                    var (resultTask, resultReplica, resultTimer) = finished.Value;
+                    resultTimer.Stop();
+                    replicaStats[resultReplica].RecordResponseTime(resultTimer.ElapsedMilliseconds);
+                    return await resultTask;
+                }
 
-                if (completed == taskTimeout)
-                    throw new TimeoutException();
-
-                if (completed == task && task.IsCompletedSuccessfully)
-                    return task.Result;
+                addressesLeft--;
             }
-
-            while (tasks.Count != 0)
+            
+            while (runningTasks.Count > 0)
             {
-                var completed = await Task.WhenAny(tasks.Append(taskTimeout));
-                if (completed == taskTimeout)
+                var remaining = deadline - DateTime.UtcNow;
+                if (remaining <= TimeSpan.Zero)
                     throw new TimeoutException();
 
-                var finishedTask = (Task<string>)completed;
-                tasks.Remove(finishedTask);
-                if (finishedTask.IsCompletedSuccessfully)
-                    return finishedTask.Result;
+                var finished = await WaitOneAsync(runningTasks, remaining);
+                if (finished == null) continue;
+
+                var (resultTask, resultReplica, resultTimer) = finished.Value;
+                resultTimer.Stop();
+                replicaStats[resultReplica].RecordResponseTime(resultTimer.ElapsedMilliseconds);
+                return await resultTask;
             }
 
             throw new TimeoutException();
         }
-        protected override ILog Log => LogManager.GetLogger(typeof(SmartClusterClient));
+
+        private async Task<(Task<string>, string, Stopwatch)?> WaitOneAsync(
+            List<(Task<string> task, string address, Stopwatch timer)> runningTasks,
+            TimeSpan timeout)
+        {
+            if (timeout <= TimeSpan.Zero)
+                return null;
+
+            var delayTask = Task.Delay(timeout);
+            var tasksList = runningTasks.Select(x => x.task).Append(delayTask).ToList();
+
+            var completed = await Task.WhenAny(tasksList);
+
+            if (completed == delayTask)
+                return null;
+
+            var finishedTask = (Task<string>)completed;
+            var result = runningTasks.First(x => x.task == finishedTask);
+            runningTasks.Remove(result);
+
+            return finishedTask.IsCompletedSuccessfully ? (finishedTask, result.address, result.timer) : null;
+        }
     }
 }
