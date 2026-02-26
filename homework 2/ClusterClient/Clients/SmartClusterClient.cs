@@ -15,40 +15,27 @@ namespace ClusterClient.Clients
 
         public override async Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
         {
-            var allTasks = new List<Task<string>>();
+            var replicas = OrderReplicas().ToArray();
+            var tasks = new List<Task<string>>();
             var timeoutTask = Task.Delay(timeout);
 
-            foreach (var address in ReplicaAddresses)
+            foreach (var replica in replicas)
             {
-                var request = CreateRequest($"{address}?query={query}");
+                var task = ProcessWithStatsAsync(replica, query);
+                tasks.Add(task);
 
-                var task = ProcessRequestAsync(request);
-                allTasks.Add(task);
+                await Task.WhenAny(task, Task.Delay(timeout / replicas.Length), timeoutTask);
 
-                var completed = await Task.WhenAny(task, Task.Delay(timeout / ReplicaAddresses.Length), timeoutTask);
-
-                if (completed == timeoutTask)
-                    throw new TimeoutException();
-
-                if (completed == task && task.IsCompletedSuccessfully)
+                if (task.IsCompletedSuccessfully)
                     return task.Result;
             }
+            
+            var final = await Task.WhenAny(tasks.Append(timeoutTask));
 
-            while (allTasks.Count != 0)
-            {
-                var completed = await Task.WhenAny(allTasks.Append(timeoutTask));
+            if (final == timeoutTask)
+                throw new TimeoutException();
 
-                if (completed == timeoutTask)
-                    throw new TimeoutException();
-
-                var finishedTask = (Task<string>)completed;
-                allTasks.Remove(finishedTask);
-
-                if (finishedTask.IsCompletedSuccessfully)
-                    return finishedTask.Result;
-            }
-
-            throw new TimeoutException();
+            return await (Task<string>)final;
         }
 
         protected override ILog Log => LogManager.GetLogger(typeof(SmartClusterClient));

@@ -15,15 +15,15 @@ namespace ClusterClient.Clients
 
         public override async Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
         {
-            foreach (var address in ReplicaAddresses)
+            var replicas = OrderReplicas().ToList();
+            foreach (var replica in replicas)
             {
-                var request = CreateRequest($"{address}?query={query}");
-                var requestTask = ProcessRequestAsync(request);
+                var task = ProcessWithStatsAsync(replica, query);
                 
-                await Task.WhenAny(requestTask, Task.Delay(timeout / ReplicaAddresses.Length));
+                await Task.WhenAny(task, Task.Delay(timeout / ReplicaAddresses.Length));
 
-                if (requestTask.IsCompletedSuccessfully)
-                    return requestTask.Result;
+                if (task.IsCompletedSuccessfully)
+                    return task.Result;
             }
 
             throw new TimeoutException();
