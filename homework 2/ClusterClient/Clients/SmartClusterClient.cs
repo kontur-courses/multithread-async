@@ -18,12 +18,14 @@ namespace ClusterClient.Clients
         public override async Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
         {
             var stopwatch = Stopwatch.StartNew();
-            var tasks = new List<Task<string>>();
+            var tasks = new Dictionary<Task<string>, string>();
             var replicasToCall = ReplicaAddresses.Length;
 
-            var timeoutPerReplica = timeout.Divide(replicasToCall);
+            var ordered = SortedReplicas.ToList();
+            var timeoutPerReplica = timeout.Divide(ordered.Count);
+            var replicasLeft = ordered.Count;
 
-            foreach(var replica in ReplicaAddresses)
+            foreach (var replica in ordered)
             {
                 if (stopwatch.Elapsed >= timeout)
                     break;
@@ -32,7 +34,7 @@ namespace ClusterClient.Clients
                 Log.InfoFormat($"Processing {webRequest.RequestUri}");
 
                 var requestTask = ProcessRequestAsync(webRequest);
-                tasks.Add(requestTask);
+                tasks[requestTask] = replica;
 
 
                 var weight = ReplicaAddresses.Length - replicasToCall + 1;
@@ -45,19 +47,22 @@ namespace ClusterClient.Clients
 
                 if (waitTime > TimeSpan.Zero)
                 {
-                    var completedTask = await Task.WhenAny(tasks.Concat(new[] { waitTask }));
+                    var completedTask = await Task.WhenAny(tasks.Keys.Concat(new[] { waitTask }));
 
                     if(completedTask == waitTask)
                         continue;
 
+                    var addr = tasks[(Task<string>)completedTask];
                     tasks.Remove((Task<string>)completedTask);
 
                     try
                     {
+                        RecordResponse(addr, stopwatch.ElapsedMilliseconds, true);
                         return await (Task<string>)completedTask;
                     }
                     catch (Exception ex)
                     {
+                        RecordResponse(addr, 0, false);
                         Log.ErrorFormat($"Replica request failed: {ex.Message}");
                     }
                 }
@@ -68,17 +73,23 @@ namespace ClusterClient.Clients
                 var remainingTime = timeout - stopwatch.Elapsed;
                 var waitTask = Task.Delay(remainingTime);
 
-                var completedTask = await Task.WhenAny(tasks.Concat(new[] { waitTask }));
+                var completedTask = await Task.WhenAny(tasks.Keys.Concat(new[] { waitTask }));
 
                 if (completedTask == waitTask)
                     break;
 
+                var addr = tasks[(Task<string>)completedTask];
+                tasks.Remove((Task<string>)completedTask);
+
+
                 try
                 {
+                    RecordResponse(addr, stopwatch.ElapsedMilliseconds, true);
                     return await (Task<string>)completedTask;
                 }
                 catch (Exception ex)
                 {
+                    RecordResponse(addr, 0, false);
                     Log.ErrorFormat($"Replica request failed: {ex.Message}");
                 }
             }

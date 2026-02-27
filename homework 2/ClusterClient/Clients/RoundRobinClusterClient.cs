@@ -23,7 +23,7 @@ namespace ClusterClient.Clients
 
             stopwatch.Start();
 
-            foreach (var replica in ReplicaAddresses)
+            foreach (var replica in SortedReplicas)
             {
                 var remainingTime = timeout - stopwatch.Elapsed;
                 if (remainingTime <= TimeSpan.Zero)
@@ -38,17 +38,22 @@ namespace ClusterClient.Clients
 
                 var requestTask = ProcessRequestAsync(webRequest);
 
-                await Task.WhenAny(requestTask, Task.Delay(timeoutPerRequest));
+                var completedTask = await Task.WhenAny(requestTask, Task.Delay(timeoutPerRequest));
 
-                if (!requestTask.IsCompleted)
+                if (completedTask != requestTask)
+                {
+                    RecordResponse(replica, 0, false);
                     continue;
+                }
 
                 try
                 {
+                    RecordResponse(replica, stopwatch.ElapsedMilliseconds, true);
                     return requestTask.Result;
                 }
                 catch (Exception ex) 
                 {
+                    RecordResponse(replica, 0, false);
                     Log.ErrorFormat($"Replica {replica} failed: {ex.Message}");
                 }
             }
