@@ -1,6 +1,9 @@
 ﻿using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Text;
 using System.Threading.Tasks;
@@ -12,9 +15,23 @@ namespace ClusterClient.Clients
     {
         protected string[] ReplicaAddresses { get; set; }
 
+        private static readonly ConcurrentDictionary<string, long> _responseTimes
+        = new ConcurrentDictionary<string, long>();
+
         protected ClusterClientBase(string[] replicaAddresses)
         {
             ReplicaAddresses = replicaAddresses;
+        }
+
+        protected IEnumerable<string> SortedReplicas =>
+         ReplicaAddresses.OrderBy(r => _responseTimes.GetOrAdd(r, _ => 1000));
+
+        protected void RecordResponse(string replica, long elapsedMs, bool success)
+        {
+            if (success)
+                _responseTimes.AddOrUpdate(replica, elapsedMs, (_, avg) => (avg + elapsedMs) / 2);
+            else
+                _responseTimes.AddOrUpdate(replica, 2000, (_, avg) => Math.Min(avg * 2, 30000));
         }
 
         public abstract Task<string> ProcessRequestAsync(string query, TimeSpan timeout);
