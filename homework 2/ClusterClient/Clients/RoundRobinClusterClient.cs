@@ -1,7 +1,5 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
+using System.Diagnostics;
 using System.Threading.Tasks;
 using log4net;
 
@@ -13,11 +11,34 @@ namespace ClusterClient.Clients
         {
         }
 
-        public override Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
+        public override async Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
         {
-            throw new NotImplementedException();
+            var stopwatch = Stopwatch.StartNew();
+            var remainingReplicas = ReplicaAddresses.Length;
+
+            foreach (var replicaAddress in ReplicaAddresses)
+            {
+                var timeoutPerReplica = (timeout - stopwatch.Elapsed) / remainingReplicas--;
+
+                var request = CreateRequest(replicaAddress + "?query=" + query);
+                var requestTask = ProcessRequestAsync(request);
+                var delay = Task.Delay(timeoutPerReplica);
+
+                var completedTask = await Task.WhenAny(requestTask, delay);
+
+                if (completedTask == delay)
+                    continue;
+                
+                if (!completedTask.IsCompletedSuccessfully)
+                    continue;
+                
+                return await requestTask;
+            }
+
+            throw new TimeoutException();
         }
 
         protected override ILog Log => LogManager.GetLogger(typeof(RoundRobinClusterClient));
     }
+
 }
