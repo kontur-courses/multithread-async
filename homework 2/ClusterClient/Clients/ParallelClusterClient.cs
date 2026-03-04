@@ -13,9 +13,29 @@ namespace ClusterClient.Clients
         {
         }
 
-        public override Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
+        public override async Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
         {
-            throw new NotImplementedException();
+            var requests = ReplicaAddresses
+                .Select(uri => CreateRequest(uri + "?query=" + query))
+                .Select(ProcessRequestAsync)
+                .ToList();
+
+            var delay = Task.Delay(timeout);
+
+            while (requests.Count > 0)
+            {
+                var completedTask = await Task.WhenAny(requests.Concat([delay]));
+
+                if (completedTask == delay)
+                    throw new TimeoutException();
+
+                requests.Remove((Task<string>)completedTask);
+
+                if (completedTask.IsCompletedSuccessfully)
+                    return await (Task<string>)completedTask;
+            }
+
+            return null;
         }
 
         protected override ILog Log => LogManager.GetLogger(typeof(ParallelClusterClient));
