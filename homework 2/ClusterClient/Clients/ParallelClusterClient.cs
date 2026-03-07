@@ -19,7 +19,7 @@ namespace ClusterClient.Clients
 
             while (requests.Count > 0)
             {
-                var completedRequest = await WaitForReplicaAndLogAsync(requests, timeout, throwIfTimeout: true);
+                var completedRequest = await WaitForReplicaAndLogAsync(requests, timeout, true);
 
                 if (completedRequest is { IsCompletedSuccessfully: true })
                 {

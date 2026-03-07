@@ -37,15 +37,18 @@ namespace ClusterClient.Clients
             {
                 var timeoutPerReplica = (timeout - stopwatch.Elapsed) / replicasLeft--;
 
-                Log.Debug($"Starting request to {replicaAddress}. Timeout per replica: {timeoutPerReplica.TotalMilliseconds} ms");
+                Log.Debug($"Starting request to {replicaAddress}. Timeout per replica: " +
+                          $"{timeoutPerReplica.TotalMilliseconds} ms");
 
                 pendingRequests.Add(ProcessReplicaAsync(replicaAddress, query));
-
-                var completedTask = await WaitForReplicaAndLogAsync(pendingRequests, timeoutPerReplica, throwIfTimeout: false);
-
+                var completedTask = await WaitForReplicaAndLogAsync(pendingRequests, timeoutPerReplica);
                 _replicaTimings[replicaAddress] = stopwatch.ElapsedMilliseconds;
 
-                if (completedTask is not { IsCompletedSuccessfully: true }) continue;
+                if (completedTask is not { IsCompletedSuccessfully: true })
+                {
+                    continue;
+                }
+                
                 Log.Info($"Replica responded successfully in {stopwatch.ElapsedMilliseconds} ms");
                 return await completedTask;
             }
@@ -63,9 +66,13 @@ namespace ClusterClient.Clients
                 }
 
                 Log.Debug($"Waiting for pending replicas. Remaining: {pendingRequests.Count}");
-                var completedTask = await WaitForReplicaAndLogAsync(pendingRequests, remainingTime, throwIfTimeout: false);
-
-                if (completedTask is not { IsCompletedSuccessfully: true }) continue;
+                var completedTask = await WaitForReplicaAndLogAsync(pendingRequests, remainingTime);
+                
+                if (completedTask is not { IsCompletedSuccessfully: true })
+                {
+                    continue;
+                }
+                
                 Log.Info($"Pending replica responded successfully in {stopwatch.ElapsedMilliseconds} ms");
                 return await completedTask;
             }

@@ -32,7 +32,8 @@ namespace ClusterClient.Clients
             {
                 var timeoutPerReplica = (timeout - stopwatch.Elapsed) / replicasLeft--;
 
-                Log.Debug($"Sending request to replica {replicaUri}. Timeout per replica: {timeoutPerReplica.TotalMilliseconds} ms");
+                Log.Debug($"Sending request to replica {replicaUri}. Timeout per replica: " +
+                          $"{timeoutPerReplica.TotalMilliseconds} ms");
 
                 var requestTask = ProcessReplicaAsync(replicaUri, query);
                 var delay = Task.Delay(timeoutPerReplica);
