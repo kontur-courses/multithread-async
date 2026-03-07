@@ -1,7 +1,5 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
 using log4net;
 
@@ -13,9 +11,24 @@ namespace ClusterClient.Clients
         {
         }
 
-        public override Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
+        public override async Task<string> ProcessRequestAsync(string query, TimeSpan timeout)
         {
-            throw new NotImplementedException();
+            var requests = ReplicaAddresses
+                .Select(uri => ProcessReplicaAsync(uri, query))
+                .ToList();
+
+            while (requests.Count > 0)
+            {
+                var completedRequest = await WaitForReplicaAndLogAsync(requests, timeout, throwIfTimeout: true);
+
+                if (completedRequest is { IsCompletedSuccessfully: true })
+                {
+                    return await completedRequest;
+                }
+            }
+
+            Log.Error("All replicas failed");
+            throw new TimeoutException();
         }
 
         protected override ILog Log => LogManager.GetLogger(typeof(ParallelClusterClient));
